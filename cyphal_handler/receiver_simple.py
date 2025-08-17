@@ -9,8 +9,52 @@ import can
 logger = logging.getLogger(__name__)
 
 KNOWN_MESSAGE_TYPES = {
-    7509: "uavcan.node.Heartbeat",
-    7510: "uavcan.node.port.List"
+    # Node messages
+        7509: "uavcan.node.Heartbeat",
+        7510: "uavcan.node.port.List",
+        
+        # Node services  
+        430: "uavcan.node.GetInfo",
+        435: "uavcan.node.ExecuteCommand",
+        
+        # Register services
+        384: "uavcan.register.Access",
+        385: "uavcan.register.List",
+        
+        # File services
+        408: "uavcan.file.GetInfo",
+        409: "uavcan.file.List", 
+        410: "uavcan.file.Modify",
+        411: "uavcan.file.Read",
+        412: "uavcan.file.Write",
+        
+        # Time
+        7168: "uavcan.time.Synchronization",
+        510: "uavcan.time.GetSynchronizationMasterInfo",
+        
+        # Diagnostic
+        8184: "uavcan.diagnostic.Record",
+        8185: "uavcan.diagnostic.Severity",
+        
+        # PnP
+        8164: "uavcan.pnp.NodeIdAllocationData",
+        8165: "uavcan.pnp.cluster.AppendEntries",
+        8166: "uavcan.pnp.cluster.Discovery",
+        8167: "uavcan.pnp.cluster.RequestVote",
+        
+        # Internet
+        8174: "uavcan.internet.udp.HandleIncomingPacket",
+        8175: "uavcan.internet.udp.OutgoingPacket",
+        
+        # Metatransport
+        8185: "uavcan.metatransport.can.DataClassic",
+        8186: "uavcan.metatransport.can.DataFD",
+        8187: "uavcan.metatransport.can.Error",
+        8188: "uavcan.metatransport.can.RTR",
+        8189: "uavcan.metatransport.ethernet.Frame",
+        8190: "uavcan.metatransport.serial.Fragment",
+        8191: "uavcan.metatransport.udp.Endpoint",
+        8192: "uavcan.metatransport.udp.Frame",
 }
 
 @dataclass

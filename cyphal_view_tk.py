@@ -274,12 +274,6 @@ class CyphalViewTk:
         
         # Transfer info
         info = f"Timestamp: {message.timestamp}\n"
-        info += f"Source Node ID: {message.source_node_id if message.source_node_id else 'Anonymous'}\n"
-        info += f"Port ID: 0x{message.port_id:04X} ({message.port_id})\n"
-        info += f"Data Type: {message.data_type}\n"
-        info += f"Transfer ID: {message.transfer_id if message.transfer_id else 'N/A'}\n"
-        info += f"Priority: {message.priority if message.priority else 'N/A'}\n"
-        info += f"Raw Data Size: {len(message.raw_data)} bytes"
         self.info_text.insert('1.0', info)
         
     def format_hex(self, data: bytes) -> str:
