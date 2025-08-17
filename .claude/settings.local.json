@@ -1,0 +1,18 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(mkdir:*)",
+      "mcp__ide__getDiagnostics",
+      "Bash(apt list:*)",
+      "Bash(source:*)",
+      "Bash(python:*)",
+      "Bash(QT_QPA_PLATFORM=wayland python cyphal_view.py)",
+      "Bash(export QT_QPA_PLATFORM=wayland)",
+      "Bash(timeout:*)",
+      "Bash(chmod:*)",
+      "Bash(ip link:*)",
+      "Bash(pip show:*)"
+    ],
+    "defaultMode": "acceptEdits"
+  }
+}

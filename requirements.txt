@@ -1,0 +1,6 @@
+PyQt6>=6.5.0
+pycyphal>=1.15.0
+nunavut>=2.3.0
+ruamel.yaml>=0.17.0
+pyserial>=3.5
+python-can>=4.2.0
