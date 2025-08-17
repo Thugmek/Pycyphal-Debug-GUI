@@ -19,15 +19,6 @@ class CyphalViewTk:
         self.root = tk.Tk()
         self.root.title("Cyphal View - Network Monitor")
         self.root.geometry("1200x700")
-        
-        msg1 = CyphalMessage(
-            timestamp=datetime.fromtimestamp(time.time()),
-            source_node_id=1234,
-            port_id=567,
-            data_type="data_type",
-            raw_data=b"12345678",
-            decoded_data={"a":1, "b":{"c":"hello", "d":True}}
-            )
 
         self.messages: List[CyphalMessage] = []
         self.receiver = None
@@ -40,10 +31,6 @@ class CyphalViewTk:
         }
         
         self.setup_ui()
-        self.add_message_to_list(msg1)
-        self.add_message_to_list(msg1)
-        self.add_message_to_list(msg1)
-        self.add_message_to_list(msg1)
         self.start_async_loop()
         
     def setup_ui(self):
@@ -95,22 +82,30 @@ class CyphalViewTk:
         paned.add(top_frame, weight=1)
         
         # Create Treeview for message list
-        columns = ('Time', 'Source', 'Port ID', 'Data Type', 'Transfer ID')
+        columns = ('Time', 'Priority', 'Is Service', 'Anonymous', 'Subject/Service ID', 'Is Request', 'Source Node ID', 'Destination Node ID', 'Message Type')
         self.message_tree = ttk.Treeview(top_frame, columns=columns, show='tree headings', height=15)
         
         self.message_tree.heading('#0', text='No.')
         self.message_tree.heading('Time', text='Time')
-        self.message_tree.heading('Source', text='Source')
-        self.message_tree.heading('Port ID', text='Port ID')
-        self.message_tree.heading('Data Type', text='Data Type')
-        self.message_tree.heading('Transfer ID', text='Transfer ID')
+        self.message_tree.heading('Priority', text='Priority')
+        self.message_tree.heading('Is Service', text='Is Service')
+        self.message_tree.heading('Anonymous', text='Anonymous')
+        self.message_tree.heading('Subject/Service ID', text='Subject/Service ID')
+        self.message_tree.heading('Is Request', text='Is Request')
+        self.message_tree.heading('Source Node ID', text='Source Node ID')
+        self.message_tree.heading('Destination Node ID', text='Destination Node ID')
+        self.message_tree.heading('Message Type', text='Message Type')
         
-        self.message_tree.column('#0', width=60)
-        self.message_tree.column('Time', width=120)
-        self.message_tree.column('Source', width=80)
-        self.message_tree.column('Port ID', width=100)
-        self.message_tree.column('Data Type', width=300)
-        self.message_tree.column('Transfer ID', width=80)
+        self.message_tree.column('#0', width=10)
+        self.message_tree.column('Time', width=40)
+        self.message_tree.column('Priority', width=15)
+        self.message_tree.column('Is Service', width=20)
+        self.message_tree.column('Anonymous', width=30)
+        self.message_tree.column('Subject/Service ID', width=80)
+        self.message_tree.column('Is Request', width=60)
+        self.message_tree.column('Source Node ID', width=60)
+        self.message_tree.column('Destination Node ID', width=60)
+        self.message_tree.column('Message Type', width=200)
         
         # Scrollbars for tree
         vsb = ttk.Scrollbar(top_frame, orient=tk.VERTICAL, command=self.message_tree.yview)
@@ -230,13 +225,18 @@ class CyphalViewTk:
         
         msg_num = len(self.messages)
         time_str = message.timestamp.strftime("%H:%M:%S.%f")[:-3]
-        source_str = str(message.source_node_id) if message.source_node_id else "Anon"
-        port_str = f"0x{message.port_id:04X}"
-        transfer_str = str(message.transfer_id) if message.transfer_id else "-"
+        priority = str(message.priority)
+        service_not_message = str(message.service_not_message)
+        anonymous = str(message.anonymous)
+        subject_or_service_id = str(message.subject_or_service_id)
+        is_request = str(message.is_request)
+        source_node_id = str(message.source_node_id)
+        destination_node_id = str(message.destination_node_id)
+        message_type = str(message.message_type)
         
         self.message_tree.insert('', 'end', text=str(msg_num),
-                                values=(time_str, source_str, port_str, 
-                                       message.data_type, transfer_str))
+                                values=(time_str, priority, service_not_message, 
+                                       anonymous, subject_or_service_id, is_request, source_node_id, destination_node_id, message_type))
         
         # Auto-scroll to bottom
         self.message_tree.see(self.message_tree.get_children()[-1])

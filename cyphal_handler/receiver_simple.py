@@ -8,16 +8,25 @@ import can
 
 logger = logging.getLogger(__name__)
 
+KNOWN_MESSAGE_TYPES = {
+    7509: "uavcan.node.Heartbeat",
+    7510: "uavcan.node.port.List"
+}
+
 @dataclass
 class CyphalMessage:
     timestamp: datetime
-    source_node_id: Optional[int]
-    port_id: int
-    data_type: str
+    priority: int
+    service_not_message: bool
+    anonymous: Optional[bool]
+    subject_or_service_id: int
+    is_request: Optional[bool]
+    source_node_id: int
+    destination_node_id: int
+    transfer_id: int
     raw_data: bytes
-    decoded_data: Optional[Dict[str, Any]] = None
-    transfer_id: Optional[int] = None
-    priority: Optional[str] = None
+    message_type = None
+    decoded_data = None
     
 class CyphalReceiver:
     def __init__(self, loop: asyncio.AbstractEventLoop):
@@ -25,9 +34,11 @@ class CyphalReceiver:
         self.message_callback: Optional[Callable] = None
         self.running = False
         self.message_counter = 0
-        self.bus = can.Bus(interface='socketcan', channel='vcan0', bitrate=125000)
-        self.reader = can.io.AsyncBufferedReader()
+        # Enable CAN FD support with fd=True
+        self.bus = can.Bus(interface='socketcan', channel='vcan0', fd=True)
+        self.reader = can.AsyncBufferedReader()
         self.notifier = None
+        self.partial_messages = {}
 
     def print_message(msg: can.Message) -> None:
         """Regular callback function. Can also be a coroutine."""
@@ -54,25 +65,96 @@ class CyphalReceiver:
     async def _receive_loop(self):
         loop = asyncio.get_event_loop()
         self.notifier = can.Notifier(self.bus, [self.reader], loop=loop)
-        async for msg in self.reader:
-            print(f"Received: {msg}")
         while self.running:
             try:
                 msg = await self.reader.get_message()
                 print(f"got message: {msg}")
-
-                timestamp = time.time()
-                message = CyphalMessage(
-                    timestamp=datetime.fromtimestamp(timestamp),
-                    source_node_id=1234,
-                    port_id=567,
-                    data_type="data_type",
-                    raw_data=b"12345678",
-                    decoded_data={"time":timestamp}
-                )
-
-                if self.message_callback:
-                    self.message_callback(message)
+                message = self.process_frame(msg)
+                if message:
+                    self.try_message_decode(message)
+                    if self.message_callback:
+                        self.message_callback(message)
             except Exception as e:
                 logger.error(f"Error in receive loop: {e}")
                 await asyncio.sleep(0.1)
+
+    def process_frame(self, frame:can.Message) -> Optional[CyphalMessage]:
+        if not frame.is_extended_id:
+            print(f"non-extended frame cant be cyphal message")
+            return None
+
+        frame_id = frame.arbitration_id
+
+        priority = frame_id>>26
+        is_service = frame_id & (1<<25)
+
+        tailbit = frame.data[-1]
+        is_start = tailbit & (1<<7)
+        is_end = tailbit & (1<<6)
+        toggle_bit = tailbit & (1<<5)
+        transfer_id = tailbit & 0b11111
+
+        if is_service:
+            request_not_response = frame_id & (1<<24)
+            r23 = frame_id & (1<<23)
+            service_id = (frame_id>>14)&0b1_1111_1111
+            destination_id = (frame_id>>7)&0b111_1111
+            source_id = frame_id&0b111_1111
+            message = CyphalMessage(
+                timestamp=datetime.fromtimestamp(frame.timestamp),
+                priority=priority,
+                service_not_message=True,
+                anonymous=None,
+                subject_or_service_id=service_id,
+                is_request = request_not_response,
+                source_node_id=source_id,
+                destination_node_id=destination_id,
+                transfer_id=transfer_id,
+                raw_data=frame.data[:-1]
+                )
+        else:
+            anonymous = frame_id & (1<<24)
+            r23 = frame_id & (1<<23)
+            r22 = frame_id & (1<<22)
+            r21 = frame_id & (1<<21)
+            subject_id = (frame_id>>8)&0b1_1111_1111_1111
+            r7 = frame_id & (1<<7)
+            source_id = frame_id&0b111_1111
+            message = CyphalMessage(
+                timestamp=datetime.fromtimestamp(frame.timestamp),
+                priority=priority,
+                service_not_message=False,
+                anonymous=anonymous,
+                subject_or_service_id=subject_id,
+                is_request = None,
+                source_node_id=source_id,
+                destination_node_id=None,
+                transfer_id=transfer_id,
+                raw_data=frame.data[:-1]
+                )
+
+        if is_start and is_end:
+            return message
+
+        part_index = f"{message.source_node_id}_{message.subject_or_service_id}_{message.transfer_id}"
+
+        if is_start:
+            self.partial_messages[part_index] = [message]
+        else:
+            if part_index in self.partial_messages:
+                self.partial_messages[part_index].append(message)
+            else:
+                return None
+
+        if is_end:
+            full_msg = self.partial_messages[part_index][0]
+            for part in self.partial_messages[part_index][1:]:
+                full_msg.raw_data = full_msg.raw_data + part.raw_data
+            return full_msg
+
+    def try_message_decode(self, message:can.Message) -> None:
+        if message.service_not_message:
+            pass
+        else:
+            if message.subject_or_service_id in KNOWN_MESSAGE_TYPES:
+                message.message_type = KNOWN_MESSAGE_TYPES[message.subject_or_service_id]
