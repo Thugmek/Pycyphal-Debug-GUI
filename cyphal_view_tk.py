@@ -923,7 +923,7 @@ class CyphalViewTk:
         is_request = str(message.is_request) if message.is_request is not None else "---"
         source_node_id = ("Anonymous" if anonymous else str(message.source_node_id))
         destination_node_id = str(message.destination_node_id) if message.destination_node_id is not None else "---"
-        message_type = str(message.message_type)
+        message_type = str(message.message_type) if message.message_type else "Unknown"
         
         # Get color based on node IDs and subject/service ID
         color_tag = self.get_color_for_message(message)

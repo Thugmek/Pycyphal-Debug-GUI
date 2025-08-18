@@ -2,6 +2,8 @@
 
 A Python-based GUI tool for debugging and monitoring Cyphal (formerly UAVCAN) messages on CAN networks.
 
+![image](docs/img/ui.png)
+
 ## Features
 
 - Real-time Cyphal message capture and display
