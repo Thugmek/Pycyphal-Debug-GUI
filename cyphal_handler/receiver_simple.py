@@ -129,17 +129,17 @@ class CyphalReceiver:
         frame_id = frame.arbitration_id
 
         priority = frame_id>>26
-        is_service = frame_id & (1<<25)
+        is_service = bool(frame_id & (1<<25))
 
         tailbit = frame.data[-1]
-        is_start = tailbit & (1<<7)
-        is_end = tailbit & (1<<6)
-        toggle_bit = tailbit & (1<<5)
+        is_start = bool(tailbit & (1<<7))
+        is_end = bool(tailbit & (1<<6))
+        toggle_bit = bool(tailbit & (1<<5))
         transfer_id = tailbit & 0b11111
 
         if is_service:
-            request_not_response = frame_id & (1<<24)
-            r23 = frame_id & (1<<23)
+            request_not_response = bool(frame_id & (1<<24))
+            r23 = bool(frame_id & (1<<23))
             service_id = (frame_id>>14)&0b1_1111_1111
             destination_id = (frame_id>>7)&0b111_1111
             source_id = frame_id&0b111_1111
@@ -156,12 +156,12 @@ class CyphalReceiver:
                 raw_data=frame.data[:-1]
                 )
         else:
-            anonymous = frame_id & (1<<24)
-            r23 = frame_id & (1<<23)
-            r22 = frame_id & (1<<22)
-            r21 = frame_id & (1<<21)
+            anonymous = bool(frame_id & (1<<24))
+            r23 = bool(frame_id & (1<<23))
+            r22 = bool(frame_id & (1<<22))
+            r21 = bool(frame_id & (1<<21))
             subject_id = (frame_id>>8)&0b1_1111_1111_1111
-            r7 = frame_id & (1<<7)
+            r7 = bool(frame_id & (1<<7))
             source_id = frame_id&0b111_1111
             message = CyphalMessage(
                 timestamp=datetime.fromtimestamp(frame.timestamp),
