@@ -11,6 +11,7 @@ import json
 import time
 import logging
 import hashlib
+import os
 from datetime import datetime
 from typing import List, Dict, Any
 from cyphal_handler.receiver_simple import CyphalReceiver, CyphalMessage
@@ -31,7 +32,13 @@ class CyphalViewTk:
             'interface': 'can0',
             'node_id': None
         }
-        self.decoder = CyphalDecoder()
+        # Load DSDL configuration
+        self.dsdl_config = self.load_dsdl_config()
+        self.decoder = CyphalDecoder(
+            dsdl_paths=self.dsdl_config.get('dsdl_paths'),
+            known_subjects=self.dsdl_config.get('known_subjects'),
+            known_services=self.dsdl_config.get('known_services')
+        )
         
         # Color palette for node/subject combinations (60 soft colors)
         self.color_palette = [
@@ -56,6 +63,9 @@ class CyphalViewTk:
         self.setup_ui()
         self.start_async_loop()
         
+        # Check if DSDL configuration is needed
+        self.root.after(100, self.check_first_time_setup)
+        
     def setup_ui(self):
         # Menu bar
         menubar = tk.Menu(self.root)
@@ -77,6 +87,7 @@ class CyphalViewTk:
         config_menu = tk.Menu(menubar, tearoff=0)
         menubar.add_cascade(label="Configuration", menu=config_menu)
         config_menu.add_command(label="Transport Settings...", command=self.configure_transport)
+        config_menu.add_command(label="DSDL Settings...", command=self.configure_dsdl)
         
         # Toolbar
         toolbar = ttk.Frame(self.root)
@@ -326,6 +337,517 @@ class CyphalViewTk:
         ttk.Button(button_frame, text="OK", command=save_config).pack(side=tk.LEFT, padx=5)
         ttk.Button(button_frame, text="Cancel", command=dialog.destroy).pack(side=tk.LEFT, padx=5)
         
+    def configure_dsdl(self):
+        """Open DSDL configuration dialog"""
+        dialog = tk.Toplevel(self.root)
+        dialog.title("DSDL Configuration")
+        dialog.geometry("700x500")
+        dialog.transient(self.root)
+        dialog.grab_set()
+        
+        # Center the dialog relative to the main window
+        self.root.update_idletasks()
+        x = self.root.winfo_x() + (self.root.winfo_width() // 2) - 350
+        y = self.root.winfo_y() + (self.root.winfo_height() // 2) - 250
+        dialog.geometry(f"700x500+{x}+{y}")
+        
+        # Ensure dialog stays on top
+        dialog.lift()
+        dialog.focus_set()
+        
+        # Create notebook for tabs
+        notebook = ttk.Notebook(dialog)
+        notebook.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
+        
+        # DSDL Paths tab
+        paths_frame = ttk.Frame(notebook)
+        notebook.add(paths_frame, text="DSDL Paths")
+        
+        ttk.Label(paths_frame, text="DSDL Source Directories:").pack(anchor='w', pady=(5, 0))
+        
+        # Paths listbox with scrollbar
+        paths_list_frame = ttk.Frame(paths_frame)
+        paths_list_frame.pack(fill=tk.BOTH, expand=True, pady=5)
+        
+        self.paths_listbox = tk.Listbox(paths_list_frame)
+        paths_scrollbar = ttk.Scrollbar(paths_list_frame, orient=tk.VERTICAL, command=self.paths_listbox.yview)
+        self.paths_listbox.configure(yscrollcommand=paths_scrollbar.set)
+        
+        self.paths_listbox.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        paths_scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+        
+        # Load current paths
+        for path in self.decoder.dsdl_paths:
+            self.paths_listbox.insert(tk.END, path)
+        
+        # Paths buttons
+        paths_btn_frame = ttk.Frame(paths_frame)
+        paths_btn_frame.pack(fill=tk.X, pady=5)
+        
+        ttk.Button(paths_btn_frame, text="Add Path", command=lambda: self.add_dsdl_path()).pack(side=tk.LEFT, padx=2)
+        ttk.Button(paths_btn_frame, text="Remove", command=lambda: self.remove_dsdl_path()).pack(side=tk.LEFT, padx=2)
+        ttk.Button(paths_btn_frame, text="Edit", command=lambda: self.edit_dsdl_path()).pack(side=tk.LEFT, padx=2)
+        
+        # Known Subjects tab
+        subjects_frame = ttk.Frame(notebook)
+        notebook.add(subjects_frame, text="Known Subjects")
+        
+        ttk.Label(subjects_frame, text="Known Subject Mappings (Subject ID -> Message Type):").pack(anchor='w', pady=(5, 0))
+        
+        # Subjects treeview
+        subjects_tree_frame = ttk.Frame(subjects_frame)
+        subjects_tree_frame.pack(fill=tk.BOTH, expand=True, pady=5)
+        
+        columns = ('Subject ID', 'Message Type')
+        self.subjects_tree = ttk.Treeview(subjects_tree_frame, columns=columns, show='headings', height=12)
+        self.subjects_tree.heading('Subject ID', text='Subject ID')
+        self.subjects_tree.heading('Message Type', text='Message Type')
+        self.subjects_tree.column('Subject ID', width=100)
+        self.subjects_tree.column('Message Type', width=400)
+        
+        subjects_tree_scrollbar = ttk.Scrollbar(subjects_tree_frame, orient=tk.VERTICAL, command=self.subjects_tree.yview)
+        self.subjects_tree.configure(yscrollcommand=subjects_tree_scrollbar.set)
+        
+        self.subjects_tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        subjects_tree_scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+        
+        # Load current subjects
+        for subject_id, type_name in self.decoder.configured_subjects.items():
+            self.subjects_tree.insert('', 'end', values=(subject_id, type_name))
+        
+        # Subjects buttons
+        subjects_btn_frame = ttk.Frame(subjects_frame)
+        subjects_btn_frame.pack(fill=tk.X, pady=5)
+        
+        ttk.Button(subjects_btn_frame, text="Add Subject", command=lambda: self.add_subject()).pack(side=tk.LEFT, padx=2)
+        ttk.Button(subjects_btn_frame, text="Remove", command=lambda: self.remove_subject()).pack(side=tk.LEFT, padx=2)
+        ttk.Button(subjects_btn_frame, text="Edit", command=lambda: self.edit_subject()).pack(side=tk.LEFT, padx=2)
+        
+        # Known Services tab
+        services_frame = ttk.Frame(notebook)
+        notebook.add(services_frame, text="Known Services")
+        
+        ttk.Label(services_frame, text="Known Service Mappings (Service ID -> Message Type):").pack(anchor='w', pady=(5, 0))
+        
+        # Services treeview
+        services_tree_frame = ttk.Frame(services_frame)
+        services_tree_frame.pack(fill=tk.BOTH, expand=True, pady=5)
+        
+        columns = ('Service ID', 'Message Type')
+        self.services_tree = ttk.Treeview(services_tree_frame, columns=columns, show='headings', height=12)
+        self.services_tree.heading('Service ID', text='Service ID')
+        self.services_tree.heading('Message Type', text='Message Type')
+        self.services_tree.column('Service ID', width=100)
+        self.services_tree.column('Message Type', width=400)
+        
+        services_tree_scrollbar = ttk.Scrollbar(services_tree_frame, orient=tk.VERTICAL, command=self.services_tree.yview)
+        self.services_tree.configure(yscrollcommand=services_tree_scrollbar.set)
+        
+        self.services_tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        services_tree_scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+        
+        # Load current services
+        for service_id, type_name in self.decoder.configured_services.items():
+            self.services_tree.insert('', 'end', values=(service_id, type_name))
+        
+        # Services buttons
+        services_btn_frame = ttk.Frame(services_frame)
+        services_btn_frame.pack(fill=tk.X, pady=5)
+        
+        ttk.Button(services_btn_frame, text="Add Service", command=lambda: self.add_service()).pack(side=tk.LEFT, padx=2)
+        ttk.Button(services_btn_frame, text="Remove", command=lambda: self.remove_service()).pack(side=tk.LEFT, padx=2)
+        ttk.Button(services_btn_frame, text="Edit", command=lambda: self.edit_service()).pack(side=tk.LEFT, padx=2)
+        
+        # Dialog buttons
+        button_frame = ttk.Frame(dialog)
+        button_frame.pack(fill=tk.X, pady=10)
+        
+        def save_dsdl_config():
+            # Get paths from listbox
+            paths = [self.paths_listbox.get(i) for i in range(self.paths_listbox.size())]
+            
+            # Get subjects from treeview
+            subjects = {}
+            for item in self.subjects_tree.get_children():
+                values = self.subjects_tree.item(item, 'values')
+                try:
+                    subject_id = int(values[0])
+                    type_name = values[1]
+                    subjects[subject_id] = type_name
+                except (ValueError, IndexError):
+                    pass
+            
+            # Get services from treeview
+            services = {}
+            for item in self.services_tree.get_children():
+                values = self.services_tree.item(item, 'values')
+                try:
+                    service_id = int(values[0])
+                    type_name = values[1]
+                    services[service_id] = type_name
+                except (ValueError, IndexError):
+                    pass
+            
+            # Update decoder configuration
+            self.decoder.update_configuration(paths, subjects, services)
+            
+            # Save configuration to file
+            config = {
+                'dsdl_paths': paths,
+                'known_subjects': subjects,
+                'known_services': services
+            }
+            self.save_dsdl_config(config)
+            
+            dialog.destroy()
+            messagebox.showinfo("Configuration Updated", "DSDL configuration has been updated, reloaded, and saved.")
+        
+        ttk.Button(button_frame, text="OK", command=save_dsdl_config).pack(side=tk.RIGHT, padx=5)
+        ttk.Button(button_frame, text="Cancel", command=dialog.destroy).pack(side=tk.RIGHT, padx=5)
+        
+    def load_dsdl_config(self):
+        """Load DSDL configuration from file"""
+        config_file = "dsdl_config.json"
+        # Import defaults from decoder
+        from cyphal_handler.cyphal_decoder import DEFAULT_KNOWN_SUBJECTS, DEFAULT_KNOWN_SERVICES
+        
+        default_config = {
+            'dsdl_paths': [],
+            'known_subjects': DEFAULT_KNOWN_SUBJECTS.copy(),
+            'known_services': DEFAULT_KNOWN_SERVICES.copy()
+        }
+        
+        if os.path.exists(config_file):
+            try:
+                with open(config_file, 'r') as f:
+                    return json.load(f)
+            except Exception as e:
+                print(f"Warning: Failed to load DSDL config: {e}")
+                
+        return default_config
+    
+    def save_dsdl_config(self, config):
+        """Save DSDL configuration to file"""
+        config_file = "dsdl_config.json"
+        try:
+            with open(config_file, 'w') as f:
+                json.dump(config, f, indent=2)
+        except Exception as e:
+            messagebox.showerror("Save Error", f"Failed to save configuration: {e}")
+            
+    def check_first_time_setup(self):
+        """Check if first-time DSDL setup is needed"""
+        if not self.dsdl_config.get('dsdl_paths'):
+            self.show_first_time_setup()
+    
+    def show_first_time_setup(self):
+        """Show first-time setup dialog for DSDL configuration"""
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Welcome to Cyphal View - Initial Setup")
+        dialog.geometry("700x600")
+        dialog.transient(self.root)
+        dialog.grab_set()
+        
+        # Center the dialog
+        self.root.update_idletasks()
+        x = self.root.winfo_x() + (self.root.winfo_width() // 2) - 350
+        y = self.root.winfo_y() + (self.root.winfo_height() // 2) - 300
+        dialog.geometry(f"700x600+{x}+{y}")
+        
+        dialog.lift()
+        dialog.focus_set()
+        
+        # Make dialog modal and prevent closing
+        dialog.protocol("WM_DELETE_WINDOW", lambda: None)
+        
+        # Welcome message
+        welcome_frame = ttk.Frame(dialog)
+        welcome_frame.pack(fill=tk.X, padx=20, pady=20)
+        
+        title_label = ttk.Label(welcome_frame, text="Welcome to Cyphal View!", 
+                               font=('TkDefaultFont', 14, 'bold'))
+        title_label.pack(anchor='w')
+        
+        info_text = ("To decode Cyphal messages, you need to configure DSDL (Data Structure Description Language) paths.\n\n"
+                    "DSDL files define the structure of Cyphal messages and are typically found in:\n"
+                    "• Your Cyphal project's data_types directory\n"
+                    "• Standard UAVCAN message definitions\n"
+                    "• Custom message type definitions\n\n"
+                    "Please add at least one DSDL directory to continue.")
+        
+        info_label = ttk.Label(welcome_frame, text=info_text, wraplength=550, justify='left')
+        info_label.pack(anchor='w', pady=(10, 0))
+        
+        # DSDL paths configuration
+        paths_frame = ttk.LabelFrame(dialog, text="DSDL Source Directories", padding=10)
+        paths_frame.pack(fill=tk.X, padx=20, pady=(0, 20))
+        
+        # Paths listbox
+        paths_list_frame = ttk.Frame(paths_frame)
+        paths_list_frame.pack(fill=tk.X, pady=(0, 10))
+        
+        self.setup_paths_listbox = tk.Listbox(paths_list_frame, height=8)
+        setup_paths_scrollbar = ttk.Scrollbar(paths_list_frame, orient=tk.VERTICAL, 
+                                             command=self.setup_paths_listbox.yview)
+        self.setup_paths_listbox.configure(yscrollcommand=setup_paths_scrollbar.set)
+        
+        self.setup_paths_listbox.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        setup_paths_scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+        
+        # Paths buttons
+        paths_btn_frame = ttk.Frame(paths_frame)
+        paths_btn_frame.pack(fill=tk.X, pady=(10, 0))
+        
+        ttk.Button(paths_btn_frame, text="Add DSDL Directory", 
+                  command=self.add_setup_dsdl_path).pack(side=tk.LEFT, padx=(0, 5))
+        ttk.Button(paths_btn_frame, text="Remove Selected", 
+                  command=self.remove_setup_dsdl_path).pack(side=tk.LEFT, padx=(0, 5))
+        
+        # Status label
+        self.setup_status_label = ttk.Label(paths_btn_frame, text="No DSDL paths configured", 
+                                           foreground='red')
+        self.setup_status_label.pack(side=tk.RIGHT)
+        
+        # Dialog buttons
+        button_frame = ttk.Frame(dialog)
+        button_frame.pack(fill=tk.X, padx=20, pady=20)
+        
+        def finish_setup():
+            paths = [self.setup_paths_listbox.get(i) for i in range(self.setup_paths_listbox.size())]
+            
+            if not paths:
+                messagebox.showwarning("Setup Incomplete", 
+                                     "Please add at least one DSDL directory to continue.")
+                return
+            
+            # Save initial configuration with defaults
+            from cyphal_handler.cyphal_decoder import DEFAULT_KNOWN_SUBJECTS, DEFAULT_KNOWN_SERVICES
+            config = {
+                'dsdl_paths': paths,
+                'known_subjects': DEFAULT_KNOWN_SUBJECTS.copy(),
+                'known_services': DEFAULT_KNOWN_SERVICES.copy()
+            }
+            self.save_dsdl_config(config)
+            
+            # Update decoder
+            self.decoder.update_configuration(paths, DEFAULT_KNOWN_SUBJECTS.copy(), DEFAULT_KNOWN_SERVICES.copy())
+            
+            dialog.destroy()
+            messagebox.showinfo("Setup Complete", 
+                              "DSDL configuration saved! You can modify it later via Configuration → DSDL Settings.")
+        
+        def skip_setup():
+            # Save configuration with defaults to prevent this dialog from showing again
+            config = {
+                'dsdl_paths': [],
+                'known_subjects': DEFAULT_KNOWN_SUBJECTS.copy(),
+                'known_services': DEFAULT_KNOWN_SERVICES.copy()
+            }
+            self.save_dsdl_config(config)
+            dialog.destroy()
+            messagebox.showinfo("Setup Skipped", 
+                              "You can configure DSDL paths later via Configuration → DSDL Settings.")
+        
+        ttk.Button(button_frame, text="Finish Setup", command=finish_setup).pack(side=tk.RIGHT, padx=(5, 0))
+        ttk.Button(button_frame, text="Skip For Now", command=skip_setup).pack(side=tk.RIGHT)
+        
+    def add_setup_dsdl_path(self):
+        """Add DSDL path in setup dialog"""
+        path = filedialog.askdirectory(title="Select DSDL Directory", parent=self.root)
+        if path:
+            self.setup_paths_listbox.insert(tk.END, path)
+            self.update_setup_status()
+    
+    def remove_setup_dsdl_path(self):
+        """Remove selected DSDL path in setup dialog"""
+        selection = self.setup_paths_listbox.curselection()
+        if selection:
+            self.setup_paths_listbox.delete(selection[0])
+            self.update_setup_status()
+    
+    def update_setup_status(self):
+        """Update status label in setup dialog"""
+        count = self.setup_paths_listbox.size()
+        if count == 0:
+            self.setup_status_label.config(text="No DSDL paths configured", foreground='red')
+        else:
+            self.setup_status_label.config(text=f"{count} DSDL path{'s' if count != 1 else ''} configured", 
+                                          foreground='green')
+        
+    def add_dsdl_path(self):
+        """Add new DSDL path"""
+        path = filedialog.askdirectory(title="Select DSDL Directory", parent=self.root)
+        if path:
+            self.paths_listbox.insert(tk.END, path)
+    
+    def remove_dsdl_path(self):
+        """Remove selected DSDL path"""
+        selection = self.paths_listbox.curselection()
+        if selection:
+            self.paths_listbox.delete(selection[0])
+    
+    def edit_dsdl_path(self):
+        """Edit selected DSDL path"""
+        selection = self.paths_listbox.curselection()
+        if not selection:
+            return
+        
+        current_path = self.paths_listbox.get(selection[0])
+        new_path = filedialog.askdirectory(title="Edit DSDL Directory", initialdir=current_path, parent=self.root)
+        if new_path:
+            self.paths_listbox.delete(selection[0])
+            self.paths_listbox.insert(selection[0], new_path)
+    
+    def add_subject(self):
+        """Add new known subject"""
+        self.edit_subject_dialog()
+    
+    def edit_subject(self):
+        """Edit selected subject"""
+        selection = self.subjects_tree.selection()
+        if not selection:
+            return
+        
+        item = selection[0]
+        values = self.subjects_tree.item(item, 'values')
+        self.edit_subject_dialog(values[0], values[1], item)
+    
+    def remove_subject(self):
+        """Remove selected subject"""
+        selection = self.subjects_tree.selection()
+        if selection:
+            self.subjects_tree.delete(selection[0])
+    
+    def edit_subject_dialog(self, subject_id="", type_name="", item=None):
+        """Dialog for adding/editing subject mappings"""
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Edit Subject Mapping")
+        dialog.geometry("400x150")
+        dialog.transient(self.root)
+        dialog.grab_set()
+        
+        # Center the dialog relative to the main window
+        self.root.update_idletasks()
+        x = self.root.winfo_x() + (self.root.winfo_width() // 2) - 200
+        y = self.root.winfo_y() + (self.root.winfo_height() // 2) - 75
+        dialog.geometry(f"400x150+{x}+{y}")
+        
+        # Ensure dialog stays on top
+        dialog.lift()
+        dialog.focus_set()
+        
+        ttk.Label(dialog, text="Subject ID:").grid(row=0, column=0, sticky='e', padx=5, pady=5)
+        subject_id_var = tk.StringVar(value=str(subject_id))
+        ttk.Entry(dialog, textvariable=subject_id_var).grid(row=0, column=1, padx=5, pady=5, sticky='ew')
+        
+        ttk.Label(dialog, text="Message Type:").grid(row=1, column=0, sticky='e', padx=5, pady=5)
+        type_name_var = tk.StringVar(value=type_name)
+        ttk.Entry(dialog, textvariable=type_name_var, width=40).grid(row=1, column=1, padx=5, pady=5, sticky='ew')
+        
+        dialog.grid_columnconfigure(1, weight=1)
+        
+        def save_subject():
+            try:
+                sid = int(subject_id_var.get())
+                tname = type_name_var.get().strip()
+                
+                if not tname:
+                    messagebox.showerror("Error", "Message type cannot be empty")
+                    return
+                
+                if item:
+                    # Edit existing
+                    self.subjects_tree.item(item, values=(sid, tname))
+                else:
+                    # Add new
+                    self.subjects_tree.insert('', 'end', values=(sid, tname))
+                
+                dialog.destroy()
+                
+            except ValueError:
+                messagebox.showerror("Error", "Subject ID must be a valid integer")
+        
+        button_frame = ttk.Frame(dialog)
+        button_frame.grid(row=10, column=0, columnspan=2, pady=20)
+        
+        ttk.Button(button_frame, text="OK", command=save_subject).pack(side=tk.LEFT, padx=5)
+        ttk.Button(button_frame, text="Cancel", command=dialog.destroy).pack(side=tk.LEFT, padx=5)
+        
+    def add_service(self):
+        """Add new known service"""
+        self.edit_service_dialog()
+    
+    def edit_service(self):
+        """Edit selected service"""
+        selection = self.services_tree.selection()
+        if not selection:
+            return
+        
+        item = selection[0]
+        values = self.services_tree.item(item, 'values')
+        self.edit_service_dialog(values[0], values[1], item)
+    
+    def remove_service(self):
+        """Remove selected service"""
+        selection = self.services_tree.selection()
+        if selection:
+            self.services_tree.delete(selection[0])
+    
+    def edit_service_dialog(self, service_id="", type_name="", item=None):
+        """Dialog for adding/editing service mappings"""
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Edit Service Mapping")
+        dialog.geometry("400x150")
+        dialog.transient(self.root)
+        dialog.grab_set()
+        
+        # Center the dialog relative to the main window
+        self.root.update_idletasks()
+        x = self.root.winfo_x() + (self.root.winfo_width() // 2) - 200
+        y = self.root.winfo_y() + (self.root.winfo_height() // 2) - 75
+        dialog.geometry(f"400x150+{x}+{y}")
+        
+        # Ensure dialog stays on top
+        dialog.lift()
+        dialog.focus_set()
+        
+        ttk.Label(dialog, text="Service ID:").grid(row=0, column=0, sticky='e', padx=5, pady=5)
+        service_id_var = tk.StringVar(value=str(service_id))
+        ttk.Entry(dialog, textvariable=service_id_var).grid(row=0, column=1, padx=5, pady=5, sticky='ew')
+        
+        ttk.Label(dialog, text="Message Type:").grid(row=1, column=0, sticky='e', padx=5, pady=5)
+        type_name_var = tk.StringVar(value=type_name)
+        ttk.Entry(dialog, textvariable=type_name_var, width=40).grid(row=1, column=1, padx=5, pady=5, sticky='ew')
+        
+        dialog.grid_columnconfigure(1, weight=1)
+        
+        def save_service():
+            try:
+                sid = int(service_id_var.get())
+                tname = type_name_var.get().strip()
+                
+                if not tname:
+                    messagebox.showerror("Error", "Message type cannot be empty")
+                    return
+                
+                if item:
+                    # Edit existing
+                    self.services_tree.item(item, values=(sid, tname))
+                else:
+                    # Add new
+                    self.services_tree.insert('', 'end', values=(sid, tname))
+                
+                dialog.destroy()
+                
+            except ValueError:
+                messagebox.showerror("Error", "Service ID must be a valid integer")
+        
+        button_frame = ttk.Frame(dialog)
+        button_frame.grid(row=10, column=0, columnspan=2, pady=20)
+        
+        ttk.Button(button_frame, text="OK", command=save_service).pack(side=tk.LEFT, padx=5)
+        ttk.Button(button_frame, text="Cancel", command=dialog.destroy).pack(side=tk.LEFT, padx=5)
+        
     def message_callback(self, message: CyphalMessage):
         # Thread-safe update
         self.root.after(0, self.add_message_to_list, message)
@@ -341,9 +863,9 @@ class CyphalViewTk:
         service_not_message = str(message.service_not_message)
         anonymous = message.anonymous
         subject_or_service_id = str(message.subject_or_service_id)
-        is_request = str(message.is_request)
+        is_request = str(message.is_request) if message.is_request is not None else "---"
         source_node_id = ("Anonymous" if anonymous else str(message.source_node_id))
-        destination_node_id = str(message.destination_node_id)
+        destination_node_id = str(message.destination_node_id) if message.destination_node_id is not None else "---"
         message_type = str(message.message_type)
         
         # Get color based on node IDs and subject/service ID
