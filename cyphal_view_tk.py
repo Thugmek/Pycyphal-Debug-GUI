@@ -30,9 +30,9 @@ class CyphalViewTk:
         self.loop = None
         self.is_capturing = False
         self.config = {
-            'type': 'can',
+            'interface_type': 'socketcan',
             'interface': 'can0',
-            'node_id': None
+            'fd': True
         }
         # Load DSDL configuration
         self.dsdl_config = self.load_dsdl_config()
@@ -346,8 +346,8 @@ class CyphalViewTk:
         
         # Transport type
         ttk.Label(dialog, text="Transport Type:").grid(row=0, column=0, sticky='e', padx=5, pady=5)
-        transport_var = tk.StringVar(value=self.config.get('type', 'can'))
-        transport_combo = ttk.Combobox(dialog, textvariable=transport_var, values=['can', 'udp', 'serial'])
+        transport_var = tk.StringVar(value=self.config.get('type', 'socketcan'))
+        transport_combo = ttk.Combobox(dialog, textvariable=transport_var, values=['socketcan'])
         transport_combo.grid(row=0, column=1, padx=5, pady=5, sticky='ew')
         
         # Interface
@@ -355,10 +355,10 @@ class CyphalViewTk:
         interface_var = tk.StringVar(value=self.config.get('interface', 'can0'))
         ttk.Entry(dialog, textvariable=interface_var).grid(row=1, column=1, padx=5, pady=5, sticky='ew')
         
-        # Node ID
-        ttk.Label(dialog, text="Node ID:").grid(row=2, column=0, sticky='e', padx=5, pady=5)
-        node_id_var = tk.StringVar(value=str(self.config.get('node_id', '')))
-        ttk.Entry(dialog, textvariable=node_id_var).grid(row=2, column=1, padx=5, pady=5, sticky='ew')
+        # CAN FD Enable
+        ttk.Label(dialog, text="Enable CAN FD:").grid(row=2, column=0, sticky='e', padx=5, pady=5)
+        fd_var = tk.BooleanVar(value=self.config.get('fd', True))
+        ttk.Checkbutton(dialog, variable=fd_var).grid(row=2, column=1, padx=5, pady=5, sticky='w')
         
         dialog.grid_columnconfigure(1, weight=1)
         
@@ -367,14 +367,9 @@ class CyphalViewTk:
         button_frame.grid(row=10, column=0, columnspan=2, pady=20)
         
         def save_config():
-            self.config['type'] = transport_var.get()
+            self.config['interface_type'] = transport_var.get()
             self.config['interface'] = interface_var.get()
-            node_id = node_id_var.get()
-            self.config['node_id'] = int(node_id) if node_id.isdigit() else None
-            
-            if self.config['type'] == 'serial':
-                self.config['port'] = self.config['interface']
-                self.config['baudrate'] = 115200
+            self.config['fd'] = fd_var.get()
                 
             dialog.destroy()
             
@@ -1003,7 +998,7 @@ class CyphalViewTk:
     def start_capture(self):
         async def start_async():
             try:
-                self.receiver = CyphalReceiver(self.loop)
+                self.receiver = CyphalReceiver(self.config, self.loop)
                 self.receiver.set_message_callback(self.message_callback)
                 await self.receiver.start(self.config)
                         

@@ -24,13 +24,14 @@ class CyphalMessage:
     decoded_data = None
     
 class CyphalReceiver:
-    def __init__(self, loop: asyncio.AbstractEventLoop):
+    def __init__(self, config, loop: asyncio.AbstractEventLoop):
         self.loop = loop
+        self.config = config
         self.message_callback: Optional[Callable] = None
         self.running = False
         self.message_counter = 0
         # Enable CAN FD support with fd=True
-        self.bus = can.Bus(interface='socketcan', channel='can0', fd=True)
+        self.bus = can.Bus(interface=config["interface_type"], channel=config["interface"], fd=config["fd"])
         self.reader = can.AsyncBufferedReader()
         self.notifier = None
         self.partial_messages = {}
