@@ -13,6 +13,7 @@ import logging
 from datetime import datetime
 from typing import List, Dict, Any
 from cyphal_handler.receiver_simple import CyphalReceiver, CyphalMessage
+from cyphal_handler.cyphal_decoder import CyphalDecoder
 
 class CyphalViewTk:
     def __init__(self):
@@ -29,6 +30,7 @@ class CyphalViewTk:
             'interface': 'can0',
             'node_id': None
         }
+        self.decoder = CyphalDecoder()
         
         self.setup_ui()
         self.start_async_loop()
@@ -221,6 +223,8 @@ class CyphalViewTk:
         self.root.after(0, self.add_message_to_list, message)
         
     def add_message_to_list(self, message: CyphalMessage):
+
+        self.decoder.process_message(message)
         self.messages.append(message)
         
         msg_num = len(self.messages)

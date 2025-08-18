@@ -79,7 +79,7 @@ class CyphalReceiver:
         self.running = False
         self.message_counter = 0
         # Enable CAN FD support with fd=True
-        self.bus = can.Bus(interface='socketcan', channel='vcan0', fd=True)
+        self.bus = can.Bus(interface='socketcan', channel='can0', fd=True)
         self.reader = can.AsyncBufferedReader()
         self.notifier = None
         self.partial_messages = {}
@@ -115,7 +115,6 @@ class CyphalReceiver:
                 print(f"got message: {msg}")
                 message = self.process_frame(msg)
                 if message:
-                    self.try_message_decode(message)
                     if self.message_callback:
                         self.message_callback(message)
             except Exception as e:
@@ -195,10 +194,3 @@ class CyphalReceiver:
             for part in self.partial_messages[part_index][1:]:
                 full_msg.raw_data = full_msg.raw_data + part.raw_data
             return full_msg
-
-    def try_message_decode(self, message:can.Message) -> None:
-        if message.service_not_message:
-            pass
-        else:
-            if message.subject_or_service_id in KNOWN_MESSAGE_TYPES:
-                message.message_type = KNOWN_MESSAGE_TYPES[message.subject_or_service_id]
