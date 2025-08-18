@@ -16,6 +16,7 @@ from datetime import datetime
 from typing import List, Dict, Any
 from cyphal_handler.receiver_simple import CyphalReceiver, CyphalMessage
 from cyphal_handler.cyphal_decoder import CyphalDecoder
+from message_filter import MessageFilter
 
 class CyphalViewTk:
     def __init__(self):
@@ -24,6 +25,7 @@ class CyphalViewTk:
         self.root.geometry("1200x700")
 
         self.messages: List[CyphalMessage] = []
+        self.message_filter = MessageFilter()
         self.receiver = None
         self.loop = None
         self.is_capturing = False
@@ -103,10 +105,6 @@ class CyphalViewTk:
         
         ttk.Button(toolbar, text="Clear", command=self.clear_messages).pack(side=tk.LEFT, padx=2)
         
-        ttk.Separator(toolbar, orient=tk.VERTICAL).pack(side=tk.LEFT, padx=5, fill=tk.Y)
-        
-        ttk.Button(toolbar, text="Configure", command=self.configure_transport).pack(side=tk.LEFT, padx=2)
-        
         # Main content - PanedWindow for split view
         paned = ttk.PanedWindow(self.root, orient=tk.VERTICAL)
         paned.pack(fill=tk.BOTH, expand=True, padx=5, pady=5)
@@ -115,9 +113,26 @@ class CyphalViewTk:
         top_frame = ttk.Frame(paned)
         paned.add(top_frame, weight=1)
         
+        # Filter frame
+        filter_frame = ttk.Frame(top_frame)
+        filter_frame.pack(fill=tk.X, pady=(0, 5))
+        
+        ttk.Label(filter_frame, text="Filter:").pack(side=tk.LEFT, padx=(0, 5))
+        
+        self.filter_var = tk.StringVar()
+        self.filter_entry = ttk.Entry(filter_frame, textvariable=self.filter_var, width=60)
+        self.filter_entry.pack(side=tk.LEFT, padx=(0, 5), expand=True, fill=tk.X)
+        self.filter_entry.bind('<KeyRelease>', self.on_filter_change)
+        
+        ttk.Button(filter_frame, text="Clear", command=self.clear_filter).pack(side=tk.RIGHT, padx=(5, 0))
+        
+        # Create a frame for the treeview and scrollbars
+        tree_frame = ttk.Frame(top_frame)
+        tree_frame.pack(fill=tk.BOTH, expand=True)
+        
         # Create Treeview for message list
         columns = ('Time', 'Priority', 'Is Service', 'Subject/Service ID', 'Is Request', 'Source Node ID', 'Destination Node ID', 'Message Type')
-        self.message_tree = ttk.Treeview(top_frame, columns=columns, show='tree headings', height=15)
+        self.message_tree = ttk.Treeview(tree_frame, columns=columns, show='tree headings', height=15)
         
         self.message_tree.heading('#0', text='No.')
         self.message_tree.heading('Time', text='Time')
@@ -140,16 +155,16 @@ class CyphalViewTk:
         self.message_tree.column('Message Type', width=200)
         
         # Scrollbars for tree
-        vsb = ttk.Scrollbar(top_frame, orient=tk.VERTICAL, command=self.message_tree.yview)
-        hsb = ttk.Scrollbar(top_frame, orient=tk.HORIZONTAL, command=self.message_tree.xview)
+        vsb = ttk.Scrollbar(tree_frame, orient=tk.VERTICAL, command=self.message_tree.yview)
+        hsb = ttk.Scrollbar(tree_frame, orient=tk.HORIZONTAL, command=self.message_tree.xview)
         self.message_tree.configure(yscrollcommand=vsb.set, xscrollcommand=hsb.set)
         
         self.message_tree.grid(row=0, column=0, sticky='nsew')
         vsb.grid(row=0, column=1, sticky='ns')
         hsb.grid(row=1, column=0, sticky='ew')
         
-        top_frame.grid_rowconfigure(0, weight=1)
-        top_frame.grid_columnconfigure(0, weight=1)
+        tree_frame.grid_rowconfigure(0, weight=1)
+        tree_frame.grid_columnconfigure(0, weight=1)
         
         self.message_tree.bind('<<TreeviewSelect>>', self.on_message_select)
         
@@ -207,6 +222,35 @@ class CyphalViewTk:
         self.capture_status_label = ttk.Label(self.status_bar, text="⚫ Stopped")
         self.capture_status_label.pack(side=tk.RIGHT, padx=5)
         
+    def on_filter_change(self, event=None):
+        """Handle filter text change"""
+        filter_text = self.filter_var.get().strip()
+        if filter_text != self.message_filter.current_filter:
+            self.message_filter.set_filter(filter_text)
+            self.apply_filter()
+    
+    def clear_filter(self):
+        """Clear the filter"""
+        self.filter_var.set("")
+        self.message_filter.clear_filter()
+        self.apply_filter()
+    
+    def apply_filter(self):
+        """Apply current filter to messages"""
+        # Clear current tree
+        for item in self.message_tree.get_children():
+            self.message_tree.delete(item)
+        
+        # Apply filter and get results
+        filtered_results = self.message_filter.apply_filter(self.messages)
+        
+        # Repopulate tree with filtered messages
+        for display_num, (original_index, message) in enumerate(filtered_results, 1):
+            self.add_message_to_tree(display_num, original_index, message)
+        
+        # Update count
+        self.message_count_label.config(text=self.message_filter.get_filter_summary(len(self.messages)))
+    
     def setup_message_type_colors(self):
         """Configure ttk.Style for node/subject combination row coloring"""
         # Configure tags for each color in the palette
@@ -638,6 +682,7 @@ class CyphalViewTk:
         
         def skip_setup():
             # Save configuration with defaults to prevent this dialog from showing again
+            from cyphal_handler.cyphal_decoder import DEFAULT_KNOWN_SUBJECTS, DEFAULT_KNOWN_SERVICES
             config = {
                 'dsdl_paths': [],
                 'known_subjects': DEFAULT_KNOWN_SUBJECTS.copy(),
@@ -853,11 +898,28 @@ class CyphalViewTk:
         self.root.after(0, self.add_message_to_list, message)
         
     def add_message_to_list(self, message: CyphalMessage):
-
         self.decoder.process_message(message)
         self.messages.append(message)
         
-        msg_num = len(self.messages)
+        # Check if message matches current filter
+        if self.message_filter.check_single_message(message):
+            # Add to filtered results
+            original_index = len(self.messages) - 1
+            self.message_filter.filtered_messages.append((original_index, message))
+            display_num = len(self.message_filter.filtered_messages)
+            self.add_message_to_tree(display_num, original_index, message)
+            
+            # Smart auto-scroll: only scroll if user is at bottom
+            if self.auto_scroll_enabled and self.message_tree.get_children():
+                self.message_tree.see(self.message_tree.get_children()[-1])
+                # Update scroll position tracking
+                self.root.after_idle(self.check_scroll_position)
+        
+        # Update count
+        self.message_count_label.config(text=self.message_filter.get_filter_summary(len(self.messages)))
+            
+    def add_message_to_tree(self, display_num: int, original_index: int, message: CyphalMessage):
+        """Add a single message to the tree view"""
         time_str = message.timestamp.strftime("%H:%M:%S.%f")[:-3]
         priority = str(message.priority)
         service_not_message = str(message.service_not_message)
@@ -871,20 +933,11 @@ class CyphalViewTk:
         # Get color based on node IDs and subject/service ID
         color_tag = self.get_color_for_message(message)
         
-        # Insert row with appropriate color tag
-        self.message_tree.insert('', 'end', text=str(msg_num),
+        # Insert row with appropriate color tag, store original index in tags
+        self.message_tree.insert('', 'end', text=str(display_num),
                                 values=(time_str, priority, service_not_message, 
                                        subject_or_service_id, is_request, source_node_id, destination_node_id, message_type),
-                                tags=(color_tag,))
-        
-        # Smart auto-scroll: only scroll if user is at bottom
-        if self.auto_scroll_enabled and self.message_tree.get_children():
-            self.message_tree.see(self.message_tree.get_children()[-1])
-            # Update scroll position tracking
-            self.root.after_idle(self.check_scroll_position)
-        
-        # Update count
-        self.message_count_label.config(text=f"Messages: {msg_num}")
+                                tags=(color_tag, f'msg_{original_index}'))
         
     def on_message_select(self, event):
         selection = self.message_tree.selection()
@@ -892,10 +945,17 @@ class CyphalViewTk:
             return
             
         item = selection[0]
-        msg_num = int(self.message_tree.item(item, 'text')) - 1
+        tags = self.message_tree.item(item, 'tags')
         
-        if 0 <= msg_num < len(self.messages):
-            message = self.messages[msg_num]
+        # Find the original message index from tags
+        original_index = None
+        for tag in tags:
+            if tag.startswith('msg_'):
+                original_index = int(tag[4:])  # Remove 'msg_' prefix
+                break
+        
+        if original_index is not None and 0 <= original_index < len(self.messages):
+            message = self.messages[original_index]
             self.display_message_details(message)
             
     def display_message_details(self, message: CyphalMessage):
@@ -974,6 +1034,7 @@ class CyphalViewTk:
         
     def clear_messages(self):
         self.messages.clear()
+        self.message_filter.clear_filter()
         for item in self.message_tree.get_children():
             self.message_tree.delete(item)
         self.message_count_label.config(text="Messages: 0")
