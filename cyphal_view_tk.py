@@ -10,6 +10,7 @@ import threading
 import json
 import time
 import logging
+import hashlib
 from datetime import datetime
 from typing import List, Dict, Any
 from cyphal_handler.receiver_simple import CyphalReceiver, CyphalMessage
@@ -31,6 +32,26 @@ class CyphalViewTk:
             'node_id': None
         }
         self.decoder = CyphalDecoder()
+        
+        # Color palette for node/subject combinations (60 soft colors)
+        self.color_palette = [
+            '#FFE6E6', '#E6F3FF', '#E6FFE6', '#FFF0E6', '#F0E6FF',
+            '#E6FFF0', '#FFE6F0', '#F0FFE6', '#E6E6FF', '#FFFFE6',
+            '#FFE6CC', '#CCE6FF', '#E6FFCC', '#FFCCE6', '#CCFFE6',
+            '#F3E6FF', '#E6F0FF', '#FFF3E6', '#E6CCFF', '#CCFFF3',
+            '#FFE6F3', '#F3FFE6', '#E6FFF3', '#CCE6F3', '#F3E6CC',
+            '#FFCCCC', '#CCCCFF', '#CCFFCC', '#FFCCF0', '#F0CCFF',
+            '#CCFFF0', '#FFCCF3', '#F3FFCC', '#CCCCF3', '#F3CCCC',
+            '#FFD9B3', '#B3D9FF', '#B3FFD9', '#FFB3D9', '#D9B3FF',
+            '#B3FFD9', '#FFD9F0', '#D9FFB3', '#B3B3FF', '#FFFFB3',
+            '#FFB3B3', '#B3B3D9', '#B3D9B3', '#D9B3B3', '#B3D9D9',
+            '#E6B3FF', '#B3E6FF', '#FFE6B3', '#B3FFE6', '#E6FFB3',
+            '#FFBFBF', '#BFBFFF', '#BFFFBF', '#FFBFDF', '#DFBFFF',
+            '#BFFFDF', '#FFDFBF', '#DFFFBF', '#BFBFDF', '#DFBFBF'
+        ]
+        
+        # Cache for color assignments
+        self.color_cache = {}
         
         self.setup_ui()
         self.start_async_loop()
@@ -121,6 +142,9 @@ class CyphalViewTk:
         
         self.message_tree.bind('<<TreeviewSelect>>', self.on_message_select)
         
+        # Configure row colors for message types
+        self.setup_message_type_colors()
+        
         # Bottom frame - Message details
         bottom_frame = ttk.Frame(paned)
         paned.add(bottom_frame, weight=1)
@@ -162,6 +186,37 @@ class CyphalViewTk:
         
         self.capture_status_label = ttk.Label(self.status_bar, text="⚫ Stopped")
         self.capture_status_label.pack(side=tk.RIGHT, padx=5)
+        
+    def setup_message_type_colors(self):
+        """Configure ttk.Style for node/subject combination row coloring"""
+        # Configure tags for each color in the palette
+        for i, color in enumerate(self.color_palette):
+            self.message_tree.tag_configure(f'color_{i}', background=color)
+            
+    def get_color_for_message(self, message: CyphalMessage) -> str:
+        """Get deterministic color based on source node, destination node, and subject/service ID"""
+        # Treat anonymous nodes as having ID -1
+        source_id = -1 if message.anonymous else message.source_node_id
+        dest_id = message.destination_node_id
+        subject_service_id = message.subject_or_service_id
+        
+        # Create a unique key for this combination
+        key = (source_id, dest_id, subject_service_id)
+        
+        # Check cache first
+        if key in self.color_cache:
+            return self.color_cache[key]
+            
+        # Generate deterministic hash
+        hash_input = f"{source_id}_{dest_id}_{subject_service_id}"
+        hash_value = int(hashlib.md5(hash_input.encode()).hexdigest()[:8], 16)
+        color_index = hash_value % len(self.color_palette)
+        
+        # Cache the result
+        color_tag = f'color_{color_index}'
+        self.color_cache[key] = color_tag
+        
+        return color_tag
         
     def start_async_loop(self):
         self.loop = asyncio.new_event_loop()
@@ -237,9 +292,14 @@ class CyphalViewTk:
         destination_node_id = str(message.destination_node_id)
         message_type = str(message.message_type)
         
+        # Get color based on node IDs and subject/service ID
+        color_tag = self.get_color_for_message(message)
+        
+        # Insert row with appropriate color tag
         self.message_tree.insert('', 'end', text=str(msg_num),
                                 values=(time_str, priority, service_not_message, 
-                                       subject_or_service_id, is_request, source_node_id, destination_node_id, message_type))
+                                       subject_or_service_id, is_request, source_node_id, destination_node_id, message_type),
+                                tags=(color_tag,))
         
         # Auto-scroll to bottom
         self.message_tree.see(self.message_tree.get_children()[-1])
