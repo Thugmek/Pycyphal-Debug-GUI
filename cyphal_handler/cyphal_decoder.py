@@ -8,7 +8,8 @@ from typing import Dict, List
 DEFAULT_KNOWN_SUBJECTS = {
     7509: "uavcan.node.Heartbeat.1.0",
     7510: "uavcan.node.port.List.1.0",
-    8165: "uavcan.pnp.cluster.AppendEntries.1.0",
+    8165: "uavcan.pnp.NodeIDAllocationData.2.0",
+    8166: "uavcan.pnp.NodeIDAllocationData.1.0",
     8184: "uavcan.diagnostic.Record.1.0"
 }
 
