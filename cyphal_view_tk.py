@@ -142,6 +142,15 @@ class CyphalViewTk:
         
         self.message_tree.bind('<<TreeviewSelect>>', self.on_message_select)
         
+        # Track if user is at bottom for smart scrolling
+        self.auto_scroll_enabled = True
+        # Store reference to scrollbar for updates
+        self.vsb = vsb
+        
+        # Bind scroll events to track user scrolling
+        vsb.config(command=self.on_scroll)
+        self.message_tree.configure(yscrollcommand=self.on_tree_scroll)
+        
         # Configure row colors for message types
         self.setup_message_type_colors()
         
@@ -218,6 +227,52 @@ class CyphalViewTk:
         
         return color_tag
         
+    def on_scroll(self, *args):
+        """Handle scrollbar movement"""
+        # Update the treeview scroll position
+        self.message_tree.yview(*args)
+        # Check if we're at the bottom after scrolling
+        self.check_scroll_position()
+        
+    def on_tree_scroll(self, first, last):
+        """Handle treeview scroll updates"""
+        # Update the scrollbar with current scroll position
+        self.vsb.set(first, last)
+        # Check scroll position after a brief delay to ensure UI is updated
+        self.root.after_idle(self.check_scroll_position)
+        
+    def check_scroll_position(self):
+        """Check if user is at the bottom of the message list"""
+        try:
+            children = self.message_tree.get_children()
+            if not children:
+                self.auto_scroll_enabled = True
+                return
+                
+            # Get the last visible item
+            visible_items = [item for item in children if self.message_tree.bbox(item)]
+            if not visible_items:
+                self.auto_scroll_enabled = True
+                return
+                
+            last_item = children[-1]
+            last_visible = visible_items[-1] if visible_items else None
+            
+            # Enable auto-scroll if we're at or very close to the bottom
+            # Check if last item is visible or if we're very close to the end
+            try:
+                # Get scroll position as float values
+                scroll_top, scroll_bottom = self.message_tree.yview()
+                # Consider "at bottom" if we're within 5% of the end
+                self.auto_scroll_enabled = scroll_bottom >= 0.95
+            except:
+                # Fallback to checking if last item is visible
+                self.auto_scroll_enabled = (last_visible == last_item)
+            
+        except (tk.TclError, IndexError):
+            # Fallback to enabled if there's an error
+            self.auto_scroll_enabled = True
+        
     def start_async_loop(self):
         self.loop = asyncio.new_event_loop()
         self.async_thread = threading.Thread(target=self._run_async_loop, daemon=True)
@@ -285,7 +340,6 @@ class CyphalViewTk:
         priority = str(message.priority)
         service_not_message = str(message.service_not_message)
         anonymous = message.anonymous
-        print(f"Anonymous: {anonymous}")
         subject_or_service_id = str(message.subject_or_service_id)
         is_request = str(message.is_request)
         source_node_id = ("Anonymous" if anonymous else str(message.source_node_id))
@@ -301,8 +355,11 @@ class CyphalViewTk:
                                        subject_or_service_id, is_request, source_node_id, destination_node_id, message_type),
                                 tags=(color_tag,))
         
-        # Auto-scroll to bottom
-        self.message_tree.see(self.message_tree.get_children()[-1])
+        # Smart auto-scroll: only scroll if user is at bottom
+        if self.auto_scroll_enabled and self.message_tree.get_children():
+            self.message_tree.see(self.message_tree.get_children()[-1])
+            # Update scroll position tracking
+            self.root.after_idle(self.check_scroll_position)
         
         # Update count
         self.message_count_label.config(text=f"Messages: {msg_num}")

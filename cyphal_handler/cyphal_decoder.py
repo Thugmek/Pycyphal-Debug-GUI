@@ -33,11 +33,9 @@ class CyphalDecoder:
         else:
             if message.subject_or_service_id in self.known_subjects:
                 message.message_type = self.known_subjects[message.subject_or_service_id][0]
-                print(f"Processing message of type: {message.message_type}, data: {message.raw_data}")
                 data = pycyphal.dsdl.deserialize(self.known_subjects[message.subject_or_service_id][1], [message.raw_data])
                 data = pycyphal.dsdl.to_builtin(data)
                 message.decoded_data = data
-                print(f"Decoded message: {message.message_type} with data: {data}")
 
     def compile_dsdl(self, dsdl_paths):
         pycyphal.dsdl.compile_all(
@@ -47,12 +45,11 @@ class CyphalDecoder:
 
     def load_module(self,module_path):
         if module_path in self.loaded_modules:
-            print(f"Module {module_path} already loaded.")
+            return
         try:
             sys.path.insert(0, self.base_path)
             mod = importlib.import_module(module_path)
             self.loaded_modules[module_path] = mod
-            print(f"Loaded module: {module_path}: {mod}")
         finally:
             if self.base_path in sys.path:
                 sys.path.remove(self.base_path)
@@ -69,7 +66,5 @@ class CyphalDecoder:
         module_name = '.'.join(parts)
         if module_name not in self.loaded_modules:
             self.load_module(module_name)
-        print(f"Getting class {class_name} from module {module_name}")
         cls = getattr(self.loaded_modules[module_name], class_name)
-        print(f"Got class: {cls}")
         return cls

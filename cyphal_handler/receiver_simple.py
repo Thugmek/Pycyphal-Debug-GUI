@@ -83,10 +83,6 @@ class CyphalReceiver:
         self.reader = can.AsyncBufferedReader()
         self.notifier = None
         self.partial_messages = {}
-
-    def print_message(msg: can.Message) -> None:
-        """Regular callback function. Can also be a coroutine."""
-        print(msg)
         
     def set_message_callback(self, callback: Callable):
         self.message_callback = callback
@@ -112,7 +108,6 @@ class CyphalReceiver:
         while self.running:
             try:
                 msg = await self.reader.get_message()
-                print(f"got message: {msg}")
                 message = self.process_frame(msg)
                 if message:
                     if self.message_callback:
